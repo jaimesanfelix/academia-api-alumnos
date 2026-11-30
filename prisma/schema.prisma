@@ -21,6 +21,7 @@ model User {
   createdAt DateTime @default(now())
 
   coursesTaught Course[]
+  enrollments Enrollment[]
 }
 
 
@@ -32,16 +33,30 @@ model Course{
   level Level @default(BEGINNER)
   createdAt DateTime @default(now())
   published Boolean @default(false)
+  maxSeats Int @default(20)
 
   instructorId Int
   instructor User @relation(fields: [instructorId], references: [id])
+  enrollments Enrollment[]
 }
 
 model Category{
   id Int @id @default(autoincrement())
   name String @unique
-
 }
+
+model Enrollment{
+  id Int @id @default(autoincrement())
+  userId Int
+  courseId Int
+  status EnrollmentStatus @default(ACTIVE)
+  grade Int?
+  enrolledAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id])
+  course Course @relation(fields: [courseId], references: [id])
+  @@unique([userId, courseId])
+}
+
 
 enum Role {
   STUDENT
@@ -53,4 +68,10 @@ enum Level {
   BEGINNER
   INTERMEDIATE
   ADVANCED
+}
+
+enum EnrollmentStatus{
+  ACTIVE
+  COMPLETED
+  CANCELLED
 }

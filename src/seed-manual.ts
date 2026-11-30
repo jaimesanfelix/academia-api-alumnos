@@ -1,64 +1,94 @@
+// src/seed-manual.ts — sustituye entero el de la S1
 import { prisma } from './db.js';
 
-async function main() {
-  const marta = await prisma.user.upsert({
-    where: { email: 'marta@academia.dev' },
+const PLACEHOLDER = 'hashed-password-placeholder'; // sesión 4: Argon2id
+
+async function upsertUser(
+  email: string,
+  name: string,
+  role: 'STUDENT' | 'INSTRUCTOR' | 'ADMIN',
+) {
+  return prisma.user.upsert({
+    where: { email },
     update: {},
-    create: {
-      email: 'marta@academia.dev',
-      name: 'Marta',
-      password: '123',
-      role: 'INSTRUCTOR',
-    },
+    create: { email, name, password: PLACEHOLDER, role },
   });
-  console.log('instructora →', marta.id, marta.name);
-
-  for (const name of ['Backend', 'Bases de datos']) {
-    await prisma.category.upsert({
-      where: { name },
-      update: {},
-      create: { name },
-    });
-  }
-  console.log('categorías: ', await prisma.category.count());
-
-  await prisma.course.deleteMany({ where: { instructorId: marta.id } });
-
-  const count = await prisma.course.createMany({
-    data: [
-      {
-        title: 'TypeScript desde cero',
-        description: 'Fundamentos de TypeScript para backend',
-        price: 49.99,
-        level: 'BEGINNER',
-        published: true,
-        instructorId: marta.id,
-      },
-      {
-        title: 'Prisma avanzado',
-        description: 'Relaciones, transacciones y rendimiento con Prisma',
-        price: 89.99,
-        level: 'ADVANCED',
-        published: false,
-        instructorId: marta.id,
-      },
-    ],
-  });
-  console.log('cursos creados: ', count);
-
-  const published = await prisma.course.findMany({
-    where: { published: true },
-    include: { instructor: { select: { name: true } } },
-  });
-  console.log(
-    'publicados →',
-    published.map((c) => `${c.title} (${c.instructor.name})`),
-  );
 }
 
-main()
-  .catch((e) => {
-    console.error(e);
-    process.exitCode = 1;
-  })
-  .finally(() => prisma.$disconnect());
+async function main() {
+  const marta = await upsertUser('marta@academia.dev', 'Marta', 'INSTRUCTOR');
+  const students = await Promise.all([
+    upsertUser('luis@academia.dev', 'Luis', 'STUDENT'),
+    upsertUser('sara@academia.dev', 'Sara', 'STUDENT'),
+    upsertUser('omar@academia.dev', 'Omar', 'STUDENT'),
+  ]);
+
+  const [backend, databases] = await Promise.all(
+    ['Backend', 'Bases de datos'].map((name) =>
+      prisma.category.upsert({ where: { name }, update: {}, create: { name } }),
+    ),
+  );
+
+  // Course no tiene campo único aparte del id:
+  // reseteamos los cursos de Marta (primero sus inscripciones, por el RESTRICT)
+  await prisma.enrollment.deleteMany({
+    where: { course: { instructorId: marta.id } },
+  });
+  await prisma.course.deleteMany({ where: { instructorId: marta.id } });
+
+  // create, no createMany: necesitamos el id de cada curso
+  const ts = await prisma.course.create({
+    data: {
+      title: 'TypeScript desde cero',
+      price: 49.99,
+      published: true,
+      level: 'BEGINNER',
+      instructorId: marta.id,
+      categoryId: backend.id,
+    },
+  });
+  const prismaAdv = await prisma.course.create({
+    data: {
+      title: 'Prisma avanzado',
+      price: 79.99,
+      published: true,
+      level: 'ADVANCED',
+      instructorId: marta.id,
+      categoryId: databases.id,
+    },
+  });
+  await prisma.course.create({
+    data: {
+      title: 'SQL para backend',
+      price: 39.99,
+      published: false,
+      level: 'INTERMEDIATE',
+      instructorId: marta.id,
+      categoryId: databases.id,
+    },
+  });
+
+  // Inscripciones cubriendo los 3 estados (cada par usuario-curso es único)
+  await prisma.enrollment.createMany({
+    data: [
+      { userId: students[0].id, courseId: ts.id, status: 'ACTIVE' },
+      {
+        userId: students[1].id,
+        courseId: ts.id,
+        status: 'COMPLETED',
+        grade: 9,
+      },
+      { userId: students[2].id, courseId: prismaAdv.id, status: 'CANCELLED' },
+    ],
+  });
+
+  console.log(
+    'Seed OK:',
+    await prisma.course.count(),
+    'cursos,',
+    await prisma.enrollment.count(),
+    'inscripciones',
+  );
+} // fin de main()
+
+main().finally(() => prisma.$disconnect());
